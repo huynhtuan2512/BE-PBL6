@@ -62,6 +62,9 @@ class OrderDetail(Base):
         ForeignKey("dishes.dish_id"), nullable=False, index=True
     )
     quantity: Mapped[int | None] = mapped_column(Integer, default=1, nullable=True)
+    served_quantity: Mapped[int] = mapped_column(
+        Integer, default=0, server_default="0", nullable=False
+    )
     price_at_time: Mapped[float] = mapped_column(Numeric(10, 2), nullable=False)
     notes: Mapped[str | None] = mapped_column(String(255), nullable=True)
     served_status: Mapped[bool | None] = mapped_column(Boolean, default=False, nullable=True)

@@ -222,7 +222,7 @@ Response:
 }
 ```
 
-Với `WAITING_FOR_DISH`, `DELIVERING` và `DELIVERED`, phải gửi `detail_id` do server trả về khi phân công task. Khi báo một món giao thất bại, gửi `NOT_DELIVERED` kèm `detail_id`; server giải phóng đúng task để món có thể được phân công lại. `NOT_DELIVERED` không có `detail_id` chỉ dùng để cập nhật trạng thái tổng thể/nhàn rỗi của robot. Không gửi `order_id` hoặc `table_number`; server tra cứu các giá trị này từ database.
+Với `WAITING_FOR_DISH`, `DELIVERING` và `DELIVERED`, có thể gửi `detail_id` do server trả về khi phân công task. Server cũng hỗ trợ dạng đầy đủ có `order_id`, `task_id`, `dish_id`, `served_quantity` và `table_number`. Khi báo một món giao thất bại, gửi `NOT_DELIVERED` kèm `detail_id`; server giải phóng đúng task để món có thể được phân công lại.
 
 `delivery_status` nhận một trong:
 

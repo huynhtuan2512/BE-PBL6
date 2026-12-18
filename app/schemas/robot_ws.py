@@ -20,6 +20,11 @@ class EventPayload(BaseModel):
 class StatusPayload(BaseModel):
     delivery_status: Literal["NOT_DELIVERED", "WAITING_FOR_DISH", "DELIVERING", "DELIVERED"]
     detail_id: str | None = Field(default=None, min_length=1, max_length=50)
+    table_number: int | None = None
+    order_id: str | None = Field(default=None, max_length=50)
+    task_id: int | None = Field(default=None, ge=0)
+    dish_id: int | None = Field(default=None, ge=0)
+    served_quantity: int | None = Field(default=None, ge=0)
     obstacle_detected: bool = False
 
 

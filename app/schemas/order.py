@@ -25,9 +25,11 @@ class OrderDetailResponse(BaseModel):
     order_id: str
     dish_id: int
     quantity: int | None = None
+    served_quantity: int = 0
     price_at_time: float
     notes: str | None = None
     served_status: bool | None = None
+    cancellable: bool = False
 
 
 class OrderResponse(BaseModel):

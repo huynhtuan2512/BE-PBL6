@@ -42,9 +42,9 @@ def handle_service_error(exc: ValueError) -> None:
     if message in {
         "Không tìm thấy món",
         "Không tìm thấy đơn hàng",
-        "Không tìm thấy chi tiết món được gán cho robot",
-        "Không tìm thấy đơn hàng của chi tiết món",
         "Không tìm thấy lệnh",
+        "Không tìm thấy nhiệm vụ giao món",
+        "Không tìm thấy món trong nhiệm vụ giao hàng",
     }:
         raise AppException(status_code=404, message=message)
     raise AppException(status_code=400, message=message)

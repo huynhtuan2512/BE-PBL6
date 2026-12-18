@@ -38,40 +38,28 @@ def _dumps(value: object) -> str:
     return json.dumps(value, ensure_ascii=False)
 
 
-async def _split_order_detail_units(db: AsyncSession, detail: OrderDetail) -> None:
-    quantity = detail.quantity or 1
-    if quantity <= 1:
-        return
-
-    detail.quantity = 1
-    detail.served_status = False
-    for _ in range(quantity - 1):
-        db.add(
-            OrderDetail(
-                detail_id=f"DTL_{uuid.uuid4().hex[:12].upper()}",
-                order_id=detail.order_id,
-                dish_id=detail.dish_id,
-                quantity=1,
-                price_at_time=detail.price_at_time,
-                notes=detail.notes,
-                served_status=False,
-            )
-        )
-
-
-def delivery_destination(task: RobotTask | None) -> dict:
+async def delivery_destination(db: AsyncSession, task: RobotTask | None) -> dict:
     if task is None or task.detail_id is None:
-        return {
-            "has_task": False,
-            "task_id": None,
-            "detail_id": None,
-            "table_number": None,
-        }
+        return {"has_task": False, "table_number": None, "order_id": None}
+    detail = (
+        await db.execute(
+            select(OrderDetail).where(OrderDetail.detail_id == task.detail_id)
+        )
+    ).scalar_one_or_none()
+    if detail is None:
+        return {"has_task": False, "table_number": None, "order_id": None}
+    quantity = int(detail.quantity if detail.quantity is not None else 1)
+    served_quantity = max(int(detail.served_quantity or 0), 0)
     return {
         "has_task": True,
         "task_id": task.task_id,
         "detail_id": task.detail_id,
-        "table_number": int(task.table_number),
+        "dish_id": task.dish_id,
+        "table_number": int(task.table_number) if task.table_number is not None else None,
+        "order_id": task.order_id,
+        "quantity": quantity,
+        "served_quantity": served_quantity,
+        "remaining_quantity": max(quantity - served_quantity, 0),
     }
 
 
@@ -82,12 +70,12 @@ async def _dish_exists(db: AsyncSession, dish_id: int) -> bool:
 async def _candidate_for_dish(db: AsyncSession, dish_id: int):
     task_for_detail = exists().where(RobotTask.detail_id == OrderDetail.detail_id)
     result = await db.execute(
-        select(OrderDetail, Table.table_number)
+        select(OrderDetail.detail_id, Order.order_id, Table.table_number)
         .join(Order, Order.order_id == OrderDetail.order_id)
         .join(Table, Table.table_id == Order.table_id)
         .where(
             OrderDetail.dish_id == dish_id,
-            OrderDetail.served_status.is_not(True),
+            OrderDetail.served_status.is_(False),
             Order.order_status.in_(ACTIVE_ORDER_STATUSES),
             ~task_for_detail,
         )
@@ -95,8 +83,7 @@ async def _candidate_for_dish(db: AsyncSession, dish_id: int):
         .with_for_update()
         .limit(1)
     )
-    row = result.first()
-    return (row[0], row[1]) if row is not None else None
+    return result.first()
 
 
 async def _assign(db: AsyncSession, task: RobotTask) -> None:
@@ -108,11 +95,9 @@ async def _assign(db: AsyncSession, task: RobotTask) -> None:
             return
         try:
             async with db.begin_nested():
-                detail, table_number = candidate
-                await _split_order_detail_units(db, detail)
-                task.detail_id = detail.detail_id
-                task.order_id = detail.order_id
-                task.table_number = table_number
+                task.detail_id = candidate.detail_id
+                task.order_id = candidate.order_id
+                task.table_number = candidate.table_number
                 task.task_status = "WAITING_FOR_DISH"
                 await db.flush()
             return
@@ -143,10 +128,6 @@ async def receive_detections(db: AsyncSession, robot_id: str, data: dict) -> dic
     if not await _dish_exists(db, body.dish_id):
         raise ValueError("Không tìm thấy món")
 
-    task = await _get_or_create_task(db, robot_id, body.task_id, body.dish_id)
-    if task.task_status in ("DELIVERED", "FAILED"):
-        raise ValueError("Task đã kết thúc; dùng task_id mới cho chuyến giao tiếp theo")
-
     db.add(
         RobotDetection(
             detection_id=str(uuid.uuid4()),
@@ -155,6 +136,7 @@ async def receive_detections(db: AsyncSession, robot_id: str, data: dict) -> dic
             dish_id=body.dish_id,
         )
     )
+    task = await _get_or_create_task(db, robot_id, body.task_id, body.dish_id)
     if task.dish_id != body.dish_id and task.task_status == "WAITING_FOR_DISH":
         task.dish_id = body.dish_id
         task.detail_id = None
@@ -166,7 +148,9 @@ async def receive_detections(db: AsyncSession, robot_id: str, data: dict) -> dic
     await db.commit()
     return {
         "ok": True,
-        **delivery_destination(task if task.detail_id is not None else None),
+        **await delivery_destination(
+            db, None if task.task_status == "DELIVERED" else task
+        ),
     }
 
 
@@ -179,10 +163,10 @@ async def get_current_task(db: AsyncSession, robot_id: str, data: dict) -> dict:
             )
         )
     ).scalar_one_or_none()
-    if task is not None and task.task_status in ("DELIVERED", "FAILED"):
-        raise ValueError("Task đã kết thúc; dùng task_id mới cho chuyến giao tiếp theo")
+    if task is not None and task.task_status == "DELIVERED":
+        return await delivery_destination(db, None)
     if task is not None and task.detail_id is not None and task.task_status != "FAILED":
-        return delivery_destination(task)
+        return await delivery_destination(db, task)
 
     dish_id = body.dish_id
     if dish_id is None:
@@ -199,7 +183,7 @@ async def get_current_task(db: AsyncSession, robot_id: str, data: dict) -> dict:
         ).scalar_one_or_none()
         dish_id = detection
     if dish_id is None:
-        return delivery_destination(None)
+        return await delivery_destination(db, None)
     if not await _dish_exists(db, dish_id):
         raise ValueError("Không tìm thấy món")
     task = task or await _get_or_create_task(db, robot_id, body.task_id, dish_id)
@@ -207,7 +191,9 @@ async def get_current_task(db: AsyncSession, robot_id: str, data: dict) -> dict:
         task.dish_id = dish_id
         await _assign(db, task)
         await db.commit()
-    return delivery_destination(task if task.detail_id else None)
+    if task.task_status == "DELIVERED":
+        return await delivery_destination(db, None)
+    return await delivery_destination(db, task)
 
 
 async def upload_best_image(db: AsyncSession, robot_id: str, data: dict) -> dict:
@@ -275,62 +261,10 @@ async def receive_event(db: AsyncSession, robot_id: str, data: dict) -> dict:
 async def receive_status(db: AsyncSession, robot_id: str, data: dict) -> dict:
     body = StatusPayload.model_validate(data)
     task = None
+    detail = None
     order = None
-    table_number = None
-    order_id = None
 
-    if body.delivery_status == "NOT_DELIVERED":
-        if body.detail_id is not None:
-            task = (
-                await db.execute(
-                    select(RobotTask)
-                    .where(
-                        RobotTask.robot_id == robot_id,
-                        RobotTask.detail_id == body.detail_id,
-                    )
-                    .with_for_update()
-                )
-            ).scalar_one_or_none()
-            if task is None or task.order_id is None:
-                raise ValueError("Không tìm thấy chi tiết món được gán cho robot")
-            if task.task_status not in ("WAITING_FOR_DISH", "DELIVERING"):
-                raise ValueError("Task không thể chuyển sang trạng thái chưa giao")
-
-            detail = (
-                await db.execute(
-                    select(OrderDetail)
-                    .where(OrderDetail.detail_id == body.detail_id)
-                    .with_for_update()
-                )
-            ).scalar_one_or_none()
-            if detail is None or detail.order_id != task.order_id:
-                raise ValueError("Chi tiết món không khớp với task giao hàng")
-            if detail.served_status is True:
-                raise ValueError("Món đã được phục vụ, không thể báo chưa giao")
-
-            order = (
-                await db.execute(
-                    select(Order)
-                    .where(Order.order_id == detail.order_id)
-                    .with_for_update()
-                )
-            ).scalar_one_or_none()
-            if order is None or order.order_id != task.order_id:
-                raise ValueError("Không tìm thấy đơn hàng của chi tiết món")
-
-            await _split_order_detail_units(db, detail)
-            task.task_status = "FAILED"
-            task.detail_id = None
-            order_id = order.order_id
-            table_number = (
-                await db.execute(
-                    select(Table.table_number).where(Table.table_id == order.table_id)
-                )
-            ).scalar_one()
-    else:
-        if body.detail_id is None:
-            raise ValueError("Cần detail_id cho trạng thái giao món")
-
+    if body.detail_id is not None:
         task = (
             await db.execute(
                 select(RobotTask)
@@ -341,71 +275,110 @@ async def receive_status(db: AsyncSession, robot_id: str, data: dict) -> dict:
                 .with_for_update()
             )
         ).scalar_one_or_none()
-        if task is None or task.order_id is None:
-            raise ValueError("Không tìm thấy chi tiết món được gán cho robot")
+        if task is None or task.detail_id is None:
+            raise ValueError("Không tìm thấy nhiệm vụ giao món")
+    elif body.delivery_status in {"DELIVERING", "DELIVERED"}:
+        if body.task_id is None or body.order_id is None or body.dish_id is None:
+            raise ValueError("Cần detail_id hoặc đủ order_id, task_id và dish_id")
+        task = (
+            await db.execute(
+                select(RobotTask)
+                .where(
+                    RobotTask.robot_id == robot_id,
+                    RobotTask.task_id == body.task_id,
+                    RobotTask.order_id == body.order_id,
+                    RobotTask.dish_id == body.dish_id,
+                )
+                .with_for_update()
+            )
+        ).scalar_one_or_none()
+        if task is None or task.detail_id is None:
+            raise ValueError("Không tìm thấy nhiệm vụ giao món")
 
+    if task is not None:
         detail = (
             await db.execute(
                 select(OrderDetail)
-                .where(OrderDetail.detail_id == body.detail_id)
+                .where(
+                    OrderDetail.detail_id == task.detail_id,
+                    OrderDetail.order_id == task.order_id,
+                    OrderDetail.dish_id == task.dish_id,
+                )
                 .with_for_update()
             )
         ).scalar_one_or_none()
-        if detail is None or detail.order_id != task.order_id:
-            raise ValueError("Chi tiết món không khớp với task giao hàng")
-
+        if detail is None:
+            raise ValueError("Không tìm thấy món trong nhiệm vụ giao hàng")
         order = (
             await db.execute(
-                select(Order)
-                .where(Order.order_id == detail.order_id)
-                .with_for_update()
+                select(Order).where(Order.order_id == task.order_id).with_for_update()
             )
         ).scalar_one_or_none()
         if order is None:
-            raise ValueError("Không tìm thấy đơn hàng của chi tiết món")
-        if order.order_id != task.order_id:
-            raise ValueError("Chi tiết món không khớp với task giao hàng")
+            raise ValueError("Không tìm thấy đơn hàng")
 
-        if body.delivery_status == "WAITING_FOR_DISH":
-            if task.task_status != "WAITING_FOR_DISH":
-                raise ValueError("Task không ở trạng thái chờ lấy món")
-        elif body.delivery_status == "DELIVERING":
+        if body.order_id is not None and body.order_id != task.order_id:
+            raise ValueError("order_id không khớp nhiệm vụ giao hàng")
+        if body.task_id is not None and body.task_id != task.task_id:
+            raise ValueError("task_id không khớp nhiệm vụ giao hàng")
+        if body.dish_id is not None and body.dish_id != task.dish_id:
+            raise ValueError("dish_id không khớp nhiệm vụ giao hàng")
+
+    if body.delivery_status == "NOT_DELIVERED":
+        if task is not None:
             if task.task_status not in ("WAITING_FOR_DISH", "DELIVERING"):
-                raise ValueError("Task không thể chuyển sang trạng thái đang giao")
-            task.task_status = "DELIVERING"
-        elif body.delivery_status == "DELIVERED":
-            if task.task_status not in ("WAITING_FOR_DISH", "DELIVERING", "DELIVERED"):
-                raise ValueError("Task không thể chuyển sang trạng thái đã giao")
-            await _split_order_detail_units(db, detail)
-            task.task_status = "DELIVERED"
-            detail.served_status = True
+                raise ValueError("Task không thể chuyển sang trạng thái chưa giao")
+            failed_order_id = task.order_id
+            failed_table_number = task.table_number
+            task.task_status = "FAILED"
+            task.detail_id = None
+            task.order_id = None
+            task.table_number = None
+    elif body.delivery_status == "WAITING_FOR_DISH":
+        if task is None:
+            raise ValueError("Cần detail_id cho trạng thái giao món")
+        task.task_status = "WAITING_FOR_DISH"
+    elif body.delivery_status in {"DELIVERING", "DELIVERED"}:
+        if task is None or detail is None or order is None:
+            raise ValueError("Không tìm thấy nhiệm vụ giao món")
+        if task.task_status == "FAILED":
+            raise ValueError("Nhiệm vụ giao món đã thất bại")
+        quantity = int(detail.quantity if detail.quantity is not None else 1)
+        if quantity < 1:
+            raise ValueError("Số lượng món trong đơn không hợp lệ")
+        current_served_quantity = max(int(detail.served_quantity or 0), 0)
+        if body.delivery_status == "DELIVERED":
+            served_quantity = quantity if body.served_quantity is None else body.served_quantity
+        else:
+            served_quantity = current_served_quantity if body.served_quantity is None else body.served_quantity
+        if served_quantity > quantity:
+            raise ValueError("Số lượng đã phục vụ vượt quá số lượng đặt")
+        served_quantity = max(current_served_quantity, served_quantity)
+        detail.served_quantity = served_quantity
+        detail.served_status = served_quantity >= quantity
+        task.task_status = "DELIVERED" if detail.served_status else "DELIVERING"
 
+        if detail.served_status:
             unserved = await db.execute(
-                select(
-                    exists().where(
-                        OrderDetail.order_id == order.order_id,
-                        OrderDetail.served_status.is_not(True),
-                    )
-                )
+                select(exists().where(
+                    OrderDetail.order_id == order.order_id,
+                    OrderDetail.served_status.is_not(True),
+                ))
             )
-            if (
-                not unserved.scalar()
-                and order.order_status in ("PENDING", "PREPARING", "PROCESSING")
-            ):
+            if not unserved.scalar() and order.order_status in ("PENDING", "PREPARING", "PROCESSING"):
                 order.order_status = "DELIVERING"
 
-        order_id = order.order_id
-        table_number = (
-            await db.execute(
-                select(Table.table_number).where(Table.table_id == order.table_id)
-            )
-        ).scalar_one()
-
+    if body.delivery_status == "NOT_DELIVERED" and task is not None:
+        resolved_order_id = failed_order_id
+        resolved_table_number = failed_table_number
+    else:
+        resolved_order_id = task.order_id if task is not None else body.order_id
+        resolved_table_number = task.table_number if task is not None else body.table_number
     stmt = mysql_insert(RobotDeliveryState).values(
         robot_id=robot_id,
         delivery_status=body.delivery_status,
-        table_number=table_number,
-        order_id=order_id,
+        table_number=resolved_table_number,
+        order_id=resolved_order_id,
         obstacle_detected=body.obstacle_detected,
         updated_at=func.now(),
     )
@@ -415,17 +388,30 @@ async def receive_status(db: AsyncSession, robot_id: str, data: dict) -> dict:
             table_number=stmt.inserted.table_number,
             order_id=stmt.inserted.order_id,
             obstacle_detected=stmt.inserted.obstacle_detected,
-            updated_at=func.now(),
+            updated_at=stmt.inserted.updated_at,
         )
     )
 
     await db.commit()
-    return {
+    response = {
         "ok": True,
         "robot_id": robot_id,
         "status": body.delivery_status,
-        "detail_id": body.detail_id,
+        "detail_id": body.detail_id or (task.detail_id if task is not None else None),
     }
+    if task is not None and detail is not None:
+        quantity = int(detail.quantity if detail.quantity is not None else 1)
+        served_quantity = max(int(detail.served_quantity or 0), 0)
+        response.update(
+            {
+                "task_id": task.task_id,
+                "task_status": task.task_status,
+                "served_quantity": served_quantity,
+                "quantity": quantity,
+                "remaining_quantity": max(quantity - served_quantity, 0),
+            }
+        )
+    return response
 
 
 async def get_pending_commands(db: AsyncSession, robot_id: str) -> list[dict]:
