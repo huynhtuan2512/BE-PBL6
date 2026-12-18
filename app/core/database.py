@@ -5,6 +5,7 @@ Khởi tạo Async SQLAlchemy Engine kết nối MySQL và cung cấp
 dependency `get_db` để inject AsyncSession vào các endpoint FastAPI.
 """
 
+import ssl
 from typing import AsyncGenerator
 
 from sqlalchemy.ext.asyncio import (
@@ -19,6 +20,13 @@ from app.core.config import settings
 # ---------------------------------------------------------------------------
 # Async Engine: quản lý pool kết nối tới MySQL (driver aiomysql)
 # ---------------------------------------------------------------------------
+connect_args = {
+    "init_command": "SET SESSION sql_mode=CONCAT(@@sql_mode,',NO_AUTO_VALUE_ON_ZERO')"
+}
+if "tidbcloud.com" in settings.DATABASE_URL.lower():
+    ssl_context = ssl.create_default_context()
+    connect_args["ssl"] = ssl_context
+
 engine: AsyncEngine = create_async_engine(
     settings.DATABASE_URL,
     echo=(settings.ENVIRONMENT == "development"),  # log SQL khi dev để debug
@@ -28,9 +36,7 @@ engine: AsyncEngine = create_async_engine(
     max_overflow=20,
     future=True,
     isolation_level="READ COMMITTED",
-    connect_args={
-        "init_command": "SET SESSION sql_mode=CONCAT(@@sql_mode,',NO_AUTO_VALUE_ON_ZERO')"
-    },
+    connect_args=connect_args,
 )
 
 # ---------------------------------------------------------------------------
