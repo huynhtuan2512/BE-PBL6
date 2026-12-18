@@ -59,6 +59,7 @@ class OrderService:
                     order_id=order.order_id,
                     dish_id=dish.dish_id,
                     quantity=item.quantity,
+                    served_quantity=0,
                     price_at_time=dish.price,
                     notes=item.notes,
                     served_status=False,

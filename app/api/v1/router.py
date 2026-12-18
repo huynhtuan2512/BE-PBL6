@@ -6,7 +6,7 @@ Gộp tất cả router con (5 nhóm chức năng) thành 1 router duy nhất ch
 
 from fastapi import APIRouter
 
-from app.api.v1.endpoints import admin, auth, billing, categories, dishes, orders, tables
+from app.api.v1.endpoints import admin, auth, billing, categories, dishes, orders, robot_admin, robots, tables
 
 api_router = APIRouter()
 
@@ -21,3 +21,5 @@ api_router.include_router(orders.public_router)
 api_router.include_router(orders.staff_router)
 api_router.include_router(tables.router)
 api_router.include_router(tables.public_router)
+api_router.include_router(robot_admin.router)
+api_router.include_router(robots.router)
