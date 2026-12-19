@@ -117,6 +117,15 @@ async def cancel_order_detail(
             (Decimal(str(item.price_at_time)) * (item.quantity or 1) for item in remaining),
             Decimal("0"),
         )
+        if (
+            all(item.served_status is True for item in remaining)
+            and order.order_status in (
+                OrderStatus.PENDING,
+                OrderStatus.PREPARING,
+                OrderStatus.PROCESSING,
+            )
+        ):
+            order.order_status = OrderStatus.DELIVERING
 
     await db.commit()
     return (

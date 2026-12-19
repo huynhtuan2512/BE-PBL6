@@ -37,6 +37,30 @@ async def lifespan(app: FastAPI):
     try:
         async with engine.begin() as conn:
             await conn.execute(text("SELECT 1"))
+            result = await conn.execute(
+                text(
+                    """
+                    UPDATE orders AS o
+                    SET order_status = 'DELIVERING'
+                    WHERE o.order_status IN ('PENDING', 'PREPARING', 'PROCESSING')
+                      AND EXISTS (
+                          SELECT 1
+                          FROM order_details AS d
+                          WHERE d.order_id = o.order_id
+                      )
+                      AND NOT EXISTS (
+                          SELECT 1
+                          FROM order_details AS d
+                          WHERE d.order_id = o.order_id
+                            AND d.served_status IS NOT TRUE
+                      )
+                    """
+                )
+            )
+            logger.info(
+                "✅ Đã đồng bộ %s đơn đã giao xong sang trạng thái chờ thanh toán.",
+                result.rowcount,
+            )
         logger.info("✅ Kết nối MySQL thành công.")
     except Exception as exc:
         logger.error("❌ Không thể kết nối MySQL lúc khởi động: %s", exc)
