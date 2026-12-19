@@ -359,6 +359,7 @@ async def receive_status(db: AsyncSession, robot_id: str, data: dict) -> dict:
         task.task_status = "DELIVERED" if detail.served_status else "DELIVERING"
 
         if detail.served_status:
+            await db.flush()
             unserved = await db.execute(
                 select(exists().where(
                     OrderDetail.order_id == order.order_id,
