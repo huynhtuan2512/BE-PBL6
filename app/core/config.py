@@ -24,6 +24,13 @@ class Settings(BaseSettings):
     ROBOT_MAX_IMAGE_BYTES: int = 8 * 1024 * 1024
     ROBOT_COMMAND_FALLBACK_POLL_SECONDS: float = 5.0
 
+    # OTA model (train giả lập -> gói model -> Pi tải về)
+    OTA_TRAIN_SECONDS: int = 20          # thời gian giả lập một lần train
+    OTA_TRAIN_EPOCHS: int = 10
+    OTA_MIN_IMAGES: int = 5
+    OTA_MAX_IMAGES: int = 200
+    OTA_MAX_IMAGE_BYTES: int = 10 * 1024 * 1024
+
     THINGSBOARD_HOST: str = "localhost"
     THINGSBOARD_MQTT_PORT: int = 1883
     THINGSBOARD_REST_URL: str = "http://localhost:8080"

@@ -3,6 +3,7 @@
 from typing import Literal
 
 from fastapi import APIRouter, Depends, Header
+from fastapi.responses import FileResponse
 from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -10,6 +11,7 @@ from app.core.database import get_db
 from app.core.exceptions import AppException
 from app.core.security import is_valid_device_key
 from app.schemas.common import SuccessResponse
+from app.schemas.ota import OtaStatusReport
 from app.schemas.robot_ws import (
     BestImagePayload,
     CurrentTaskPayload,
@@ -17,6 +19,7 @@ from app.schemas.robot_ws import (
     EventPayload,
     StatusPayload,
 )
+from app.services import ota_service as ota_svc
 from app.services import robot_ws_service as svc
 
 
@@ -161,3 +164,47 @@ async def acknowledge_command(
     except ValueError as exc:
         handle_service_error(exc)
     return SuccessResponse(data=data)
+
+
+# ---------------------------------------------------------------- OTA model nhận diện
+@router.get(
+    "/{robot_id}/ota/pending",
+    dependencies=[Depends(require_device_key)],
+)
+async def get_pending_ota(
+    robot_id: str,
+    db: AsyncSession = Depends(get_db),
+):
+    """Lệnh OTA đang chờ mới nhất của robot (data.deployment = null nếu không có)."""
+    return SuccessResponse(data={"deployment": await ota_svc.pending_for_robot(db, robot_id)})
+
+
+@router.get(
+    "/{robot_id}/ota/models/{version}/download",
+    dependencies=[Depends(require_device_key)],
+)
+async def download_ota_model(
+    robot_id: str,
+    version: str,
+    db: AsyncSession = Depends(get_db),
+):
+    path, row = await ota_svc.bundle_path(db, version)
+    return FileResponse(
+        path,
+        media_type="application/zip",
+        filename=row.file_name,
+        headers={"X-Model-Sha256": row.sha256, "X-Model-Version": row.version},
+    )
+
+
+@router.post(
+    "/{robot_id}/ota/{deployment_id}/status",
+    dependencies=[Depends(require_device_key)],
+)
+async def report_ota_status(
+    robot_id: str,
+    deployment_id: str,
+    payload: OtaStatusReport,
+    db: AsyncSession = Depends(get_db),
+):
+    return SuccessResponse(data=await ota_svc.report(db, robot_id, deployment_id, payload))

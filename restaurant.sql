@@ -185,6 +185,52 @@ CREATE TABLE robot_commands (
     INDEX idx_robot_commands_pending (robot_id, command_status, created_at)
 );
 
+-- OTA model nhận diện món (backend cũng tự tạo các bảng này lúc khởi động nếu chưa có)
+CREATE TABLE IF NOT EXISTS model_training_jobs (
+    job_id VARCHAR(50) PRIMARY KEY,
+    dish_label VARCHAR(100) NOT NULL,
+    dish_id INT NULL,
+    image_count INT NOT NULL DEFAULT 0,
+    images_json LONGTEXT NULL,
+    status VARCHAR(20) NOT NULL DEFAULT 'UPLOADED',
+    epochs INT NOT NULL DEFAULT 10,
+    train_seconds INT NOT NULL DEFAULT 20,
+    train_started_at DATETIME NULL,
+    train_finished_at DATETIME NULL,
+    metrics_json LONGTEXT NULL,
+    model_version VARCHAR(50) NULL,
+    error_message TEXT NULL,
+    created_by VARCHAR(50) NULL,
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    updated_at DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS model_versions (
+    version VARCHAR(50) PRIMARY KEY,
+    job_id VARCHAR(50) NOT NULL,
+    file_name VARCHAR(255) NOT NULL,
+    sha256 VARCHAR(64) NOT NULL,
+    size_bytes BIGINT NOT NULL,
+    built_at VARCHAR(40) NOT NULL,
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    INDEX ix_model_versions_job_id (job_id)
+);
+
+CREATE TABLE IF NOT EXISTS ota_deployments (
+    deployment_id VARCHAR(50) PRIMARY KEY,
+    job_id VARCHAR(50) NOT NULL,
+    version VARCHAR(50) NOT NULL,
+    robot_id VARCHAR(50) NOT NULL,
+    status VARCHAR(20) NOT NULL DEFAULT 'PENDING',
+    message TEXT NULL,
+    created_by VARCHAR(50) NULL,
+    created_at DATETIME NULL,
+    updated_at DATETIME NULL,
+    completed_at DATETIME NULL,
+    INDEX ix_ota_deployments_job_id (job_id),
+    INDEX ix_ota_deployments_robot_id (robot_id)
+);
+
 -- dish_id bắt đầu từ 0 nên phải tắt auto-increment-on-zero cho phiên này
 -- (chạy cả file trong một lần/một phiên)
 SET SESSION sql_mode = CONCAT(@@sql_mode, ',NO_AUTO_VALUE_ON_ZERO');

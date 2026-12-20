@@ -21,6 +21,8 @@ from app.core.config import settings
 from app.core.database import engine
 from app.core.exceptions import register_exception_handlers
 from app.core.storage import UPLOADS_DIR
+from app.db.base import Base
+from app.models.ota import ModelTrainingJob, ModelVersion, OtaDeployment
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("robot_backend")
@@ -66,6 +68,22 @@ async def lifespan(app: FastAPI):
         logger.error("❌ Không thể kết nối MySQL lúc khởi động: %s", exc)
         # Không raise ở đây để tránh crash hoàn toàn trong môi trường dev khi DB chưa sẵn sàng,
         # nhưng trong production nên raise để container orchestrator (Docker/K8s) tự restart.
+
+    # Bảng OTA là bảng mới: tự tạo nếu chưa có (chỉ CREATE TABLE IF NOT EXISTS, không đụng bảng cũ)
+    # để push lên GitHub -> Render deploy là chạy được, không phải chạy SQL tay.
+    try:
+        async with engine.begin() as conn:
+            await conn.run_sync(
+                Base.metadata.create_all,
+                tables=[
+                    ModelTrainingJob.__table__,
+                    ModelVersion.__table__,
+                    OtaDeployment.__table__,
+                ],
+            )
+        logger.info("✅ Bảng OTA model đã sẵn sàng.")
+    except Exception as exc:
+        logger.error("❌ Không tạo được bảng OTA: %s", exc)
 
     yield
 

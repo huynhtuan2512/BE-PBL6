@@ -419,3 +419,36 @@ GET /api/v1/admin/robots/{robot_id}/images/{task_id}
 ```
 
 Các API này yêu cầu JWT và role `ADMIN` hoặc `STAFF`, không dùng `X-Device-Key`.
+
+## OTA model nhận diện (ota_agent trên Pi)
+
+Header giống các API khác: `X-Device-Key`. Pi chỉ cài khi robot đang rảnh ở bếp (SLEEP).
+
+| Việc | Method | Endpoint |
+|---|---|---|
+| Lấy lệnh OTA đang chờ | `GET` | `/api/v1/robots/{robot_id}/ota/pending` |
+| Tải gói model (.zip) | `GET` | `/api/v1/robots/{robot_id}/ota/models/{version}/download` |
+| Báo tiến độ | `POST` | `/api/v1/robots/{robot_id}/ota/{deployment_id}/status` |
+
+`GET .../ota/pending` trả `data.deployment = null` khi không có lệnh, hoặc:
+
+```json
+{
+  "deployment_id": "OTA_4D2BB4E083",
+  "version": "v20261220-204842-96c9",
+  "status": "PENDING",
+  "file_name": "model_v20261220-204842-96c9.zip",
+  "sha256": "5407df85...",
+  "size_bytes": 6490480,
+  "download_path": "/api/v1/robots/R01/ota/models/v20261220-204842-96c9/download"
+}
+```
+
+Gói zip gồm `manifest.json` (version + sha256 từng file), `MobileNetV3-Small_best.onnx`,
+`MobileNetV3-Small_best.onnx.data`, `class_names.json`.
+
+Báo tiến độ: `{"status": "WAITING_IDLE" | "DOWNLOADING" | "INSTALLING" | "DONE" | "FAILED", "message": "..."}`.
+Nếu admin đã gửi lệnh mới hơn, server trả `data.cancelled = true` và Pi bỏ lệnh cũ.
+
+Phía admin (JWT, quyền ADMIN): `/api/v1/admin/ota/training-jobs` (upload ảnh, multipart `dish_label`, `dish_id?`, `files[]`),
+`.../training-jobs/{job_id}/train`, `.../training-jobs/{job_id}/deploy` (`{"robot_id": "R01"}`), `/api/v1/admin/ota/robots`.

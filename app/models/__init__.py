@@ -19,3 +19,4 @@ from app.models.robot_ws import (  # noqa: F401
     RobotDetection,
     RobotEvent,
 )
+from app.models.ota import ModelTrainingJob, ModelVersion, OtaDeployment  # noqa: F401
