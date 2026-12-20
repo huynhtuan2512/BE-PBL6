@@ -29,6 +29,7 @@ class Settings(BaseSettings):
     THINGSBOARD_REST_URL: str = "http://localhost:8080"
     THINGSBOARD_USERNAME: str | None = None
     THINGSBOARD_PASSWORD: str | None = None
+    THINGSBOARD_DEVICE_TOKEN: str | None = None
 
     BACKEND_CORS_ORIGINS: List[str] = []
 

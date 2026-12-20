@@ -2,15 +2,56 @@
 app/services/thingsboard_service.py
 -------------------------------------
 Giao tiếp với ThingsBoard IoT Platform:
-- REST API: lấy JWT token của ThingsBoard, gửi RPC command xuống robot (VD: lệnh dừng khẩn cấp).
-- Dữ liệu telemetry (battery, vị trí...) do ESP32/Raspberry Pi tự đẩy trực tiếp lên ThingsBoard
-  qua MQTT (không qua Backend này), Backend chỉ cần gọi REST API của ThingsBoard khi cần
-  ĐIỀU KHIỂN NGƯỢC xuống thiết bị (Server-Side RPC).
+- REST API: gửi telemetry vận hành và gửi RPC command xuống robot.
+- Dữ liệu cảm biến như pin/vị trí có thể do ESP32/Raspberry Pi tự đẩy qua MQTT.
 """
+
+import asyncio
+import logging
 
 import httpx
 
 from app.core.config import settings
+
+logger = logging.getLogger(__name__)
+_telemetry_tasks: set[asyncio.Task] = set()
+
+
+async def push_robot_telemetry(payload: dict) -> None:
+    """Send robot telemetry without allowing ThingsBoard failures to affect BE flows."""
+    device_token = settings.THINGSBOARD_DEVICE_TOKEN
+    if not device_token:
+        return
+
+    clean_payload = {key: value for key, value in payload.items() if value is not None}
+    if not clean_payload:
+        return
+
+    base_url = settings.THINGSBOARD_REST_URL.rstrip("/")
+    url = f"{base_url}/api/v1/{device_token}/telemetry"
+    try:
+        async with httpx.AsyncClient(timeout=5.0) as client:
+            response = await client.post(url, json=clean_payload)
+            response.raise_for_status()
+    except Exception as exc:
+        logger.warning(
+            "Không thể gửi telemetry robot tới ThingsBoard (%s)",
+            type(exc).__name__,
+        )
+
+
+def schedule_robot_telemetry(payload: dict) -> None:
+    if not settings.THINGSBOARD_DEVICE_TOKEN or not payload:
+        return
+
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        return
+
+    task = asyncio.create_task(push_robot_telemetry(dict(payload)))
+    _telemetry_tasks.add(task)
+    task.add_done_callback(_telemetry_tasks.discard)
 
 
 class ThingsBoardService:

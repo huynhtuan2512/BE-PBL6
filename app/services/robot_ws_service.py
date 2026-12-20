@@ -30,6 +30,7 @@ from app.schemas.robot_ws import (
     EventPayload,
     StatusPayload,
 )
+from app.services.thingsboard_service import schedule_robot_telemetry
 
 ACTIVE_ORDER_STATUSES = ("PENDING", "PREPARING", "PROCESSING")
 
@@ -60,6 +61,16 @@ async def delivery_destination(db: AsyncSession, task: RobotTask | None) -> dict
         "quantity": quantity,
         "served_quantity": served_quantity,
         "remaining_quantity": max(quantity - served_quantity, 0),
+    }
+
+
+def _task_telemetry(robot_id: str, task: RobotTask) -> dict:
+    return {
+        "robot_id": robot_id,
+        "task_id": task.task_id,
+        "dish_id": task.dish_id,
+        "table_number": task.table_number,
+        "task_status": task.task_status,
     }
 
 
@@ -146,6 +157,7 @@ async def receive_detections(db: AsyncSession, robot_id: str, data: dict) -> dic
         task.dish_id = body.dish_id
         await _assign(db, task)
     await db.commit()
+    schedule_robot_telemetry(_task_telemetry(robot_id, task))
     return {
         "ok": True,
         **await delivery_destination(
@@ -164,8 +176,10 @@ async def get_current_task(db: AsyncSession, robot_id: str, data: dict) -> dict:
         )
     ).scalar_one_or_none()
     if task is not None and task.task_status == "DELIVERED":
+        schedule_robot_telemetry(_task_telemetry(robot_id, task))
         return await delivery_destination(db, None)
     if task is not None and task.detail_id is not None and task.task_status != "FAILED":
+        schedule_robot_telemetry(_task_telemetry(robot_id, task))
         return await delivery_destination(db, task)
 
     dish_id = body.dish_id
@@ -191,6 +205,7 @@ async def get_current_task(db: AsyncSession, robot_id: str, data: dict) -> dict:
         task.dish_id = dish_id
         await _assign(db, task)
         await db.commit()
+    schedule_robot_telemetry(_task_telemetry(robot_id, task))
     if task.task_status == "DELIVERED":
         return await delivery_destination(db, None)
     return await delivery_destination(db, task)
@@ -255,6 +270,14 @@ async def receive_event(db: AsyncSession, robot_id: str, data: dict) -> dict:
         )
     )
     await db.commit()
+    schedule_robot_telemetry(
+        {
+            "robot_id": robot_id,
+            "event_type": body.event_type,
+            "severity": body.severity,
+            "message": body.message,
+        }
+    )
     return {"ok": True}
 
 
@@ -394,6 +417,18 @@ async def receive_status(db: AsyncSession, robot_id: str, data: dict) -> dict:
     )
 
     await db.commit()
+    schedule_robot_telemetry(
+        {
+            "robot_id": robot_id,
+            "delivery_status": body.delivery_status,
+            "obstacle_detected": body.obstacle_detected,
+            "table_number": resolved_table_number,
+            "order_id": resolved_order_id,
+            "task_id": task.task_id if task is not None else body.task_id,
+            "dish_id": task.dish_id if task is not None else body.dish_id,
+            "served_quantity": detail.served_quantity if detail is not None else body.served_quantity,
+        }
+    )
     response = {
         "ok": True,
         "robot_id": robot_id,
@@ -480,6 +515,15 @@ async def acknowledge_command(db: AsyncSession, robot_id: str, data: dict) -> di
             .values(task_status="FAILED", detail_id=None, order_id=None, table_number=None)
         )
     await db.commit()
+    telemetry_data = {
+        "robot_id": robot_id,
+        "command": command.command,
+        "command_status": command.command_status,
+    }
+    if command.command == "RESET_STATUS" and body.status == "DONE":
+        telemetry_data["delivery_status"] = "NOT_DELIVERED"
+        telemetry_data["obstacle_detected"] = False
+    schedule_robot_telemetry(telemetry_data)
     return {"ok": True}
 
 
@@ -495,6 +539,13 @@ async def create_command(
     )
     db.add(command_row)
     await db.commit()
+    schedule_robot_telemetry(
+        {
+            "robot_id": robot_id,
+            "command": command_row.command,
+            "command_status": command_row.command_status,
+        }
+    )
     return command_row
 
 
