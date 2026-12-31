@@ -21,7 +21,7 @@ from app.core.config import settings
 # Async Engine: quản lý pool kết nối tới MySQL (driver aiomysql)
 # ---------------------------------------------------------------------------
 connect_args = {
-    "init_command": "SET SESSION sql_mode=CONCAT(@@sql_mode,',NO_AUTO_VALUE_ON_ZERO')"
+    "init_command": "SET SESSION sql_mode=CONCAT(@@sql_mode,',NO_AUTO_VALUE_ON_ZERO'), time_zone='+00:00'"
 }
 if "tidbcloud.com" in settings.DATABASE_URL.lower():
     ssl_context = ssl.create_default_context()
